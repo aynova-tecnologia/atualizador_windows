@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:atualizador_windows/atualizador_windows.dart';
@@ -10,6 +11,9 @@ class _AtualizadorFalso extends AtualizadorWindows {
   bool scriptNaoRodou = false;
   int falhasAoBaixar = 0;
   int downloads = 0;
+  int preparos = 0;
+  bool falharAoPreparar = false;
+  Completer<void>? segurarReinicio;
   Manifesto? reiniciouCom;
 
   _AtualizadorFalso()
@@ -54,8 +58,23 @@ class _AtualizadorFalso extends AtualizadorWindows {
   }
 
   @override
+  Future<Directory> preparar(
+    Manifesto manifesto,
+    File zip, {
+    void Function(double fracao)? progresso,
+  }) async {
+    preparos++;
+    if (falharAoPreparar) {
+      throw const FalhaAoAtualizar('O pacote da versão nova não contém o exe.');
+    }
+    progresso?.call(1);
+    return Directory('proxima');
+  }
+
+  @override
   Future<void> trocarEReiniciar(Manifesto manifesto, File zip) async {
     reiniciouCom = manifesto;
+    await segurarReinicio?.future;
   }
 }
 
@@ -129,12 +148,53 @@ void main() {
     await tocar(tester, 'Atualizar');
 
     expect(atualizador.downloads, 1);
+    expect(atualizador.preparos, 1);
     expect(find.text('Atualização pronta'), findsOneWidget);
     expect(atualizador.reiniciouCom, isNull);
 
     await tocar(tester, 'Reiniciar agora');
 
     expect(atualizador.reiniciouCom?.build, 5);
+    await desmontar(tester);
+  });
+
+  testWidgets('enquanto o script nao avisa, a janela fica em Reiniciando', (
+    tester,
+  ) async {
+    atualizador
+      ..publicado = _manifesto(obrigatoria: true)
+      ..segurarReinicio = Completer<void>();
+    await montar(tester);
+    await tocar(tester, 'Atualizar');
+
+    await tocar(tester, 'Reiniciar agora');
+
+    expect(find.text('Reiniciando'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.text('Reiniciar agora'), findsNothing);
+    atualizador.segurarReinicio!.complete();
+    await desmontar(tester);
+  });
+
+  testWidgets('falha ao preparar mostra o erro e permite tentar de novo', (
+    tester,
+  ) async {
+    atualizador
+      ..publicado = _manifesto(obrigatoria: true)
+      ..falharAoPreparar = true;
+    await montar(tester);
+
+    await tocar(tester, 'Atualizar');
+
+    expect(find.text('Não foi possível atualizar'), findsOneWidget);
+    expect(
+        find.text('O pacote da versão nova não contém o exe.'), findsOneWidget);
+
+    atualizador.falharAoPreparar = false;
+    await tocar(tester, 'Tentar de novo');
+
+    expect(atualizador.preparos, 2);
+    expect(find.text('Atualização pronta'), findsOneWidget);
     await desmontar(tester);
   });
 

@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory = $true)][int]$Build,
     [Parameter(Mandatory = $true)][string]$Zip,
     [Parameter(Mandatory = $true)][string]$Instalacao,
-    [Parameter(Mandatory = $true)][string]$Exe
+    [Parameter(Mandatory = $true)][string]$Exe,
+    [switch]$Preparada
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,8 @@ $proxima = Join-Path $Instalacao 'proxima'
 $registroDeFalha = Join-Path $Instalacao 'falha.json'
 $log = Join-Path $Instalacao 'atualizador.log'
 $registroPendente = Join-Path $Instalacao 'pendente.json'
+$sinalDePronto = Join-Path $Instalacao 'pronto.json'
+$trava = $null
 
 function Registrar([string]$mensagem) {
     "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $mensagem" | Add-Content -LiteralPath $log
@@ -34,17 +37,25 @@ function ComRetentativa([scriptblock]$acao) {
 }
 
 Remove-Item -LiteralPath $registroPendente -Force -ErrorAction SilentlyContinue
+# O app fica aberto mostrando "Reiniciando" ate este aviso; so entao ele fecha.
+@{ pid = $ProcessoId; build = $Build } | ConvertTo-Json | Set-Content -LiteralPath $sinalDePronto
 
 try {
     Registrar "inicio: build $Build, processo $ProcessoId"
     Wait-Process -Id $ProcessoId -Timeout 60 -ErrorAction SilentlyContinue
     if (Get-Process -Id $ProcessoId -ErrorAction SilentlyContinue) { throw 'o app nao fechou em 60 segundos' }
 
+    # Mesma trava que o runner (windows/runner/main.cpp) confere ao abrir: um
+    # clique no atalho durante a troca sai sem abrir a pasta app antiga.
+    $trava = New-Object System.Threading.Mutex($false, "Local\Agrosepac-$($Exe.ToLowerInvariant())")
+
     $outraInstancia = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($app, [StringComparison]::OrdinalIgnoreCase) }
     if ($outraInstancia) { throw 'outra janela do app continua aberta; feche todas e abra de novo' }
 
-    if (Test-Path -LiteralPath $proxima) { ComRetentativa { Remove-Item -LiteralPath $proxima -Recurse -Force } }
-    [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $proxima)
+    if (-not $Preparada) {
+        if (Test-Path -LiteralPath $proxima) { ComRetentativa { Remove-Item -LiteralPath $proxima -Recurse -Force } }
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $proxima)
+    }
     if (-not (Test-Path -LiteralPath (Join-Path $proxima $Exe))) { throw "o pacote nao contem $Exe" }
 
     if (Test-Path -LiteralPath $anterior) { ComRetentativa { Remove-Item -LiteralPath $anterior -Recurse -Force } }
@@ -68,6 +79,11 @@ catch {
     $erro = "$_"
     Registrar "falha: $erro"
     @{ build = $Build; erro = $erro } | ConvertTo-Json | Set-Content -LiteralPath $registroDeFalha
+}
+finally {
+    Remove-Item -LiteralPath $sinalDePronto -Force -ErrorAction SilentlyContinue
+    # Solta a trava antes de abrir o app, senao ele se fecha achando que ja ha outro aberto.
+    if ($trava) { $trava.Dispose() }
 }
 
 Start-Process -FilePath (Join-Path $app $Exe) -WorkingDirectory $app

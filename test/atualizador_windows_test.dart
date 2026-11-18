@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive_io.dart';
 import 'package:atualizador_windows/atualizador_windows.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -204,6 +205,142 @@ void main() {
       );
       expect(instalacao.registroPendente.existsSync(), isFalse);
       expect(fechou, isFalse);
+    });
+  });
+
+  group('preparar', () {
+    File zipCom(Map<String, String> arquivos) {
+      final pacote = Archive();
+      arquivos.forEach(
+        (nome, conteudo) => pacote.addFile(ArchiveFile.string(nome, conteudo)),
+      );
+      return File(p.join(temp.path, 'pacote.zip'))
+        ..writeAsBytesSync(ZipEncoder().encodeBytes(pacote));
+    }
+
+    test('descompacta em proxima, informa o progresso e troca o que sobrou',
+        () async {
+      File(p.join(instalacao.proxima.path, 'velho.txt'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('sobra de outra tentativa');
+      final zip = zipCom({
+        'agro_pine_cliente.exe': 'exe',
+        'data/app.so': 'codigo',
+      });
+      final fracoes = <double>[];
+
+      final pasta = await atualizador().preparar(
+        Manifesto.fromJson(manifestoJson()),
+        zip,
+        progresso: fracoes.add,
+      );
+
+      expect(pasta.path, instalacao.proxima.path);
+      expect(
+        File(p.join(pasta.path, 'agro_pine_cliente.exe')).readAsStringSync(),
+        'exe',
+      );
+      expect(
+        File(p.join(pasta.path, 'data', 'app.so')).readAsStringSync(),
+        'codigo',
+      );
+      expect(File(p.join(pasta.path, 'velho.txt')).existsSync(), isFalse);
+      expect(fracoes.last, 1);
+    });
+
+    test('pacote sem o exe vira FalhaAoAtualizar', () async {
+      final zip = zipCom({'data/app.so': 'codigo'});
+
+      await expectLater(
+        atualizador().preparar(Manifesto.fromJson(manifestoJson()), zip),
+        throwsA(isA<FalhaAoAtualizar>()),
+      );
+    });
+
+    test('zip ilegivel vira FalhaAoAtualizar', () async {
+      final zip = File(p.join(temp.path, 'quebrado.zip'))
+        ..writeAsStringSync('nao e zip');
+
+      await expectLater(
+        atualizador().preparar(Manifesto.fromJson(manifestoJson()), zip),
+        throwsA(isA<FalhaAoAtualizar>()),
+      );
+    });
+  });
+
+  group('trocarEReiniciar', () {
+    late List<String> argumentos;
+    var fechou = false;
+
+    setUp(() {
+      argumentos = [];
+      fechou = false;
+      instalacao.scriptEmbutido()
+        ..createSync(recursive: true)
+        ..writeAsStringSync('# script');
+    });
+
+    AtualizadorWindows comScript(
+      Future<void> Function(List<String> argumentos) script,
+    ) =>
+        AtualizadorWindows(
+          configuracao: ConfiguracaoAtualizacao(
+            buildAtual: 4,
+            pastaPublicacao: publicacao.path,
+            instalacao: instalacao,
+          ),
+          tempoLimiteDoScript: const Duration(milliseconds: 400),
+          aoReiniciar: () => fechou = true,
+          dispararScript: (args, _) => script(args),
+        );
+
+    test('so fecha o app depois que o script avisa que esta pronto', () async {
+      File(p.join(instalacao.proxima.path, 'agro_pine_cliente.exe'))
+          .createSync(recursive: true);
+      final alvo = comScript((args) async {
+        argumentos = args;
+        Future<void>.delayed(
+          const Duration(milliseconds: 150),
+          () => instalacao.pronto.writeAsStringSync(
+            jsonEncode({'pid': pid, 'build': 5}),
+          ),
+        );
+      });
+
+      final troca = alvo.trocarEReiniciar(
+        Manifesto.fromJson(manifestoJson()),
+        File(p.join(temp.path, 'x.zip')),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(fechou, isFalse);
+
+      await troca;
+      expect(fechou, isTrue);
+      expect(argumentos, contains('-Preparada'));
+      expect(instalacao.registroPendente.existsSync(), isTrue);
+    });
+
+    test('sem resposta do script o app continua aberto e mostra o erro',
+        () async {
+      instalacao.pronto.writeAsStringSync(jsonEncode({'pid': -1}));
+      final alvo = comScript((args) async => argumentos = args);
+
+      await expectLater(
+        alvo.trocarEReiniciar(
+          Manifesto.fromJson(manifestoJson()),
+          File(p.join(temp.path, 'x.zip')),
+        ),
+        throwsA(
+          isA<FalhaAoAtualizar>().having(
+            (e) => e.mensagem,
+            'mensagem',
+            kMensagemAtualizadorNaoRespondeu,
+          ),
+        ),
+      );
+      expect(fechou, isFalse);
+      expect(argumentos, isNot(contains('-Preparada')));
+      expect(instalacao.registroPendente.existsSync(), isFalse);
     });
   });
 

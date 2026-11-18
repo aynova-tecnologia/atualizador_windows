@@ -6,7 +6,15 @@ import 'package:flutter/material.dart';
 import 'atualizador_windows.dart';
 import 'manifesto.dart';
 
-enum _Fase { liberado, oferecendo, baixando, pronto, reiniciando, falhou }
+enum _Fase {
+  liberado,
+  oferecendo,
+  baixando,
+  preparando,
+  pronto,
+  reiniciando,
+  falhou,
+}
 
 const kMensagemScriptNaoRodou =
     'O app fechou para atualizar, mas o atualizador não chegou a rodar. '
@@ -46,6 +54,7 @@ class _AtualizacaoWindowsHostState extends State<AtualizacaoWindowsHost> {
 
   bool get _ocupado =>
       _fase == _Fase.baixando ||
+      _fase == _Fase.preparando ||
       _fase == _Fase.pronto ||
       _fase == _Fase.reiniciando;
 
@@ -115,8 +124,18 @@ class _AtualizacaoWindowsHostState extends State<AtualizacaoWindowsHost> {
       if (!mounted) return;
       setState(() {
         _zipBaixado = zip;
-        _fase = _Fase.pronto;
+        _fase = _Fase.preparando;
+        _progresso = 0;
       });
+      await _atualizador.preparar(
+        manifesto,
+        zip,
+        progresso: (fracao) {
+          if (mounted) setState(() => _progresso = fracao);
+        },
+      );
+      if (!mounted) return;
+      setState(() => _fase = _Fase.pronto);
     } catch (e) {
       if (mounted) _falhar('$e');
     }
@@ -202,14 +221,16 @@ class _TelaDeAtualizacao extends StatelessWidget {
   String get _titulo => switch (fase) {
         _Fase.falhou => 'Não foi possível atualizar',
         _Fase.pronto => 'Atualização pronta',
+        _Fase.reiniciando => 'Reiniciando',
         _ => obrigatoria ? 'Atualização obrigatória' : 'Nova versão disponível',
       };
 
   String get _texto => switch (fase) {
         _Fase.falhou => erro ?? 'Erro desconhecido.',
         _Fase.pronto =>
-          'Clique em Reiniciar agora. O app vai fechar e abrir de novo já na versão $versao.',
-        _Fase.reiniciando => 'Fechando o app para instalar a versão $versao…',
+          'Clique em Reiniciar agora. O app fecha e abre em poucos segundos, já na versão $versao.',
+        _Fase.reiniciando =>
+          'Abrindo a versão $versao. O app fecha e abre sozinho em instantes.',
         _ => obrigatoria
             ? 'A versão $versao está disponível. Atualize para continuar usando o app.'
             : 'A versão $versao está disponível.',
@@ -264,6 +285,14 @@ class _TelaDeAtualizacao extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               'Baixando… ${(progresso * 100).round()}%',
+              style: tema.textTheme.bodySmall,
+            ),
+          ],
+        _Fase.preparando => [
+            LinearProgressIndicator(value: progresso),
+            const SizedBox(height: 8),
+            Text(
+              'Preparando… ${(progresso * 100).round()}%',
               style: tema.textTheme.bodySmall,
             ),
           ],

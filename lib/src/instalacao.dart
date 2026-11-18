@@ -22,6 +22,10 @@ class Instalacao {
 
   Directory get download => Directory(p.join(raiz.path, 'download'));
 
+  Directory get proxima => Directory(p.join(raiz.path, 'proxima'));
+
+  File get pronto => File(p.join(raiz.path, 'pronto.json'));
+
   File get registroDeFalha => File(p.join(raiz.path, 'falha.json'));
 
   File get registroPendente => File(p.join(raiz.path, 'pendente.json'));

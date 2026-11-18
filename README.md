@@ -1,6 +1,8 @@
 # atualizador_windows
 
-Atualizacao automatica dos apps Flutter da Agrosepac no Windows. O CI publica cada build numa pasta de rede, com um `versao.json`; o app confere essa pasta, baixa a versao nova, confere o hash e um script troca a pasta do programa depois que o app fecha.
+Atualizacao automatica dos apps Flutter da Agrosepac no Windows. O CI publica cada build numa pasta de rede, com um `versao.json`; o app confere essa pasta, baixa a versao nova, confere o hash e descompacta em `proxima` ainda aberto. No Reiniciar, o app espera o script avisar (`pronto.json`) e so entao fecha; o script troca a pasta do programa segurando a trava `Local\Agrosepac-<exe em minusculas>` e abre a versao nova.
+
+Janela unica: o runner da app cria a mesma trava no `main.cpp` e, se ela ja existe, traz a janela aberta para frente e sai. Sem isso no runner, o script continua funcionando, so nao impede a segunda janela.
 
 - `AtualizacaoWindowsHost`: envolve o app no `MaterialApp.builder`.
 - `pastaDeDadosDoApp`: pasta de dados fora da pasta do programa, separada entre teste e producao.
